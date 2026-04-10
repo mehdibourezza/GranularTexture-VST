@@ -8,9 +8,14 @@ GranularTextureProcessor::GranularTextureProcessor()
                         .withOutput ("Output", juce::AudioChannelSet::stereo(), true)),
       apvts (*this, nullptr, "PARAMETERS", createParameterLayout())
 {
+    // Register audio formats so we can load WAV, MP3, FLAC, etc.
+    formatManager.registerBasicFormats();
 }
 
-GranularTextureProcessor::~GranularTextureProcessor() {}
+GranularTextureProcessor::~GranularTextureProcessor()
+{
+    transportSource.setSource (nullptr);
+}
 
 //==============================================================================
 juce::AudioProcessorValueTreeState::ParameterLayout
@@ -74,9 +79,44 @@ void GranularTextureProcessor::prepareToPlay (double sampleRate, int samplesPerB
 {
     signalAnalyzer.prepare (sampleRate);
     grainEngine.prepare (sampleRate, samplesPerBlock);
+    fluxModulator.prepare (sampleRate);
+    harmonicCentroid.prepare (sampleRate);
+    blurEffect.prepare (sampleRate);
+    foldEffect.prepare (sampleRate);
+
+    // Prepare the file transport (for standalone testing)
+    transportSource.prepareToPlay (samplesPerBlock, sampleRate);
 }
 
-void GranularTextureProcessor::releaseResources() {}
+void GranularTextureProcessor::releaseResources()
+{
+    transportSource.releaseResources();
+}
+
+//==============================================================================
+void GranularTextureProcessor::loadAudioFile (const juce::File& file)
+{
+    // Read the audio file
+    auto* reader = formatManager.createReaderFor (file);
+    if (reader == nullptr)
+        return;
+
+    // Create a source that reads from the file
+    auto newSource = std::make_unique<juce::AudioFormatReaderSource> (reader, true);
+
+    // Connect it to the transport (handles playback, looping, etc.)
+    transportSource.setSource (newSource.get(), 0, nullptr, reader->sampleRate);
+
+    // Loop the file so it plays continuously
+    newSource->setLooping (true);
+
+    // Keep the source alive (we own it)
+    fileSource = std::move (newSource);
+    fileLoaded = true;
+
+    // Start playback
+    transportSource.start();
+}
 
 //==============================================================================
 void GranularTextureProcessor::processBlock (juce::AudioBuffer<float>& buffer,
@@ -91,34 +131,60 @@ void GranularTextureProcessor::processBlock (juce::AudioBuffer<float>& buffer,
     for (int ch = numChannels; ch < getTotalNumOutputChannels(); ++ch)
         buffer.clear (ch, 0, numSamples);
 
+    // If an audio file is loaded (standalone testing), mix it into the input buffer.
+    // In a DAW, audio comes from the track so this does nothing.
+    if (fileLoaded)
+    {
+        juce::AudioSourceChannelInfo info (&buffer, 0, numSamples);
+        transportSource.getNextAudioBlock (info);
+    }
+
     // --- Step 1: Feed input audio to the signal analyzer ---
     // The analyzer looks at the frequency content, how fast it's changing,
     // and how loud the signal is. It outputs three numbers between 0 and 1.
     signalAnalyzer.process (buffer);
 
-    // Publish analysis results for the UI (thread-safe)
-    currentDensity.store (signalAnalyzer.getDensity(), std::memory_order_relaxed);
-    currentFlux.store    (signalAnalyzer.getFlux(),    std::memory_order_relaxed);
-    currentRms.store     (signalAnalyzer.getRms(),     std::memory_order_relaxed);
+    // --- Step 2: Update modulation sources when a new FFT frame is ready ---
+    if (signalAnalyzer.hasNewFrame())
+    {
+        // Feed the flux modulator (tracks the slow energy arc of the music)
+        fluxModulator.pushFlux (signalAnalyzer.getFlux());
 
-    // --- Step 2: Read user parameters ---
+        // Feed the harmonic centroid tracker (tracks brightness → pitch offset)
+        harmonicCentroid.process (signalAnalyzer.getMagnitudes(),
+                                  signalAnalyzer.getNumBins());
+    }
+
+    // Publish analysis results for the UI (thread-safe)
+    currentDensity.store  (signalAnalyzer.getDensity(),       std::memory_order_relaxed);
+    currentFlux.store     (signalAnalyzer.getFlux(),          std::memory_order_relaxed);
+    currentRms.store      (signalAnalyzer.getRms(),           std::memory_order_relaxed);
+    currentFluxMod.store  (fluxModulator.getModulation(),     std::memory_order_relaxed);
+    currentCentroid.store (harmonicCentroid.getPitchOffset(),  std::memory_order_relaxed);
+
+    // --- Step 3: Read user parameters ---
     const float presence = apvts.getRawParameterValue ("presence")->load();
     const float tension  = apvts.getRawParameterValue ("tension")->load();
+    const float blur     = apvts.getRawParameterValue ("blur")->load() / 100.0f;
+    const float fold     = apvts.getRawParameterValue ("fold")->load() / 100.0f;
     const float dryWet   = apvts.getRawParameterValue ("dryWet")->load() / 100.0f;
 
-    // --- Step 3: Map analysis results to grain engine parameters ---
+    // --- Step 4: Map analysis results to grain engine parameters ---
     // This is the core intelligence: the texture adapts to what's playing.
     GrainEngine::CVState cv;
-    cv.density = signalAnalyzer.getDensity();
-    cv.flux    = signalAnalyzer.getFlux();
-    cv.rms     = signalAnalyzer.getRms();
+    cv.density  = signalAnalyzer.getDensity();
+    cv.flux     = signalAnalyzer.getFlux();
+    cv.rms      = signalAnalyzer.getRms();
     cv.presence = presence / 100.0f;
     cv.tension  = tension / 100.0f;
 
-    // --- Step 4: Run the grain engine ---
-    // It reads from its internal ring buffer (which records the input),
-    // spawns grains based on the CV state, and writes the grain output
-    // into a separate buffer.
+    // Modulation sources influence the CV state:
+    // - Flux modulator biases grain density during busy vs calm sections
+    // - Harmonic centroid shifts grain pitch to match the audio's brightness
+    cv.fluxMod     = fluxModulator.getModulation();
+    cv.pitchOffset = harmonicCentroid.getPitchOffset();
+
+    // --- Step 5: Run the grain engine ---
     grainEngine.writeToRingBuffer (buffer);
 
     // Create a temporary buffer for the grain output
@@ -127,7 +193,11 @@ void GranularTextureProcessor::processBlock (juce::AudioBuffer<float>& buffer,
 
     grainEngine.process (grainBuffer, cv, numSamples);
 
-    // --- Step 5: Mix dry (original) and wet (grain texture) ---
+    // --- Step 6: Apply effects to the grain output ---
+    foldEffect.process (grainBuffer, fold);
+    blurEffect.process (grainBuffer, blur);
+
+    // --- Step 7: Mix dry (original) and wet (grain texture) ---
     for (int ch = 0; ch < numChannels; ++ch)
     {
         const float* dry = buffer.getReadPointer (ch);

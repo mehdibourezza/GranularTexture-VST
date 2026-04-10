@@ -25,7 +25,7 @@ juce_add_plugin(GranularTexture
     NEEDS_MIDI_INPUT         FALSE
     NEEDS_MIDI_OUTPUT        FALSE
     IS_MIDI_EFFECT           FALSE
-    COPY_PLUGIN_AFTER_BUILD  TRUE                    # Auto-copies to your DAW plugin folder
+    COPY_PLUGIN_AFTER_BUILD  FALSE                   # We'll copy manually to avoid permission issues
 )
 
 # Source files
@@ -35,6 +35,10 @@ target_sources(GranularTexture
         Source/PluginEditor.cpp
         Source/SignalAnalyzer.cpp
         Source/GrainEngine.cpp
+        Source/FluxModulator.cpp
+        Source/HarmonicCentroid.cpp
+        Source/BlurEffect.cpp
+        Source/FoldEffect.cpp
 )
 
 # JUCE modules we need

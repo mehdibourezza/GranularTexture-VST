@@ -75,14 +75,18 @@ void GrainEngine::process (juce::AudioBuffer<float>& output, const CVState& cv, 
             //   - INVERSE relationship with density: sparse input → more grains
             //   - Presence knob scales the overall grain rate
             //   - Tension biases toward burst behavior on transients
+            //   - Flux modulator: during calm sections, slightly more grains fill the gap
             //
             // Base rate: between 5 and 50 grains per second.
             float inverseDensity = 1.0f - cv.density;
             float burstFactor = cv.flux * cv.tension;
+            float calmBoost = (1.0f - cv.fluxMod) * 0.15f; // calm sections get more grains
 
             // Grains per second: sparse input + high presence = up to 50/sec
             // Dense input + low presence = down to 5/sec
-            float grainsPerSec = 5.0f + (inverseDensity * cv.presence * 35.0f) + (burstFactor * 10.0f);
+            float grainsPerSec = 5.0f + (inverseDensity * cv.presence * 35.0f)
+                                      + (burstFactor * 10.0f)
+                                      + (calmBoost * 10.0f);
             grainsPerSec = std::clamp (grainsPerSec, 3.0f, 60.0f);
 
             // Convert to samples between grains
@@ -189,8 +193,10 @@ void GrainEngine::trySpawnGrain (const CVState& cv)
     // Base pitch: 1.0 (normal).
     // Flux drives pitch scatter: transients → wider pitch variation (up to ±6 semitones)
     // Low flux → tight pitch (±1 semitone)
+    // Harmonic centroid adds a brightness-based offset (bright input → grains shift up)
     float maxSemitones = 1.0f + cv.flux * 5.0f;
     float semitones = (dist01 (rng) * 2.0f - 1.0f) * maxSemitones;
+    semitones += cv.pitchOffset; // add centroid-driven pitch shift
     float pitchRatio = std::pow (2.0f, semitones / 12.0f);
 
     // --- Grain pan (stereo position) ---

@@ -1,9 +1,15 @@
 #pragma once
 
 #include <juce_audio_processors/juce_audio_processors.h>
+#include <juce_audio_formats/juce_audio_formats.h>
+#include <juce_audio_devices/juce_audio_devices.h>
 #include <juce_dsp/juce_dsp.h>
 #include "SignalAnalyzer.h"
 #include "GrainEngine.h"
+#include "FluxModulator.h"
+#include "HarmonicCentroid.h"
+#include "BlurEffect.h"
+#include "FoldEffect.h"
 
 //==============================================================================
 // The main audio processor — this is the plugin's brain.
@@ -53,15 +59,31 @@ public:
     // These are the analysis results, shared with the UI for visualization.
     // std::atomic means the audio thread can write them and the UI thread
     // can read them safely without crashing.
-    std::atomic<float> currentDensity { 0.0f };
-    std::atomic<float> currentFlux    { 0.0f };
-    std::atomic<float> currentRms     { 0.0f };
+    std::atomic<float> currentDensity   { 0.0f };
+    std::atomic<float> currentFlux      { 0.0f };
+    std::atomic<float> currentRms       { 0.0f };
+    std::atomic<float> currentFluxMod   { 0.0f };
+    std::atomic<float> currentCentroid  { 0.0f };
+
+    // Load an audio file for standalone testing.
+    // In a DAW, audio comes from the track — this is only for standalone mode.
+    void loadAudioFile (const juce::File& file);
 
 private:
     juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();
 
-    SignalAnalyzer signalAnalyzer;
-    GrainEngine    grainEngine;
+    SignalAnalyzer   signalAnalyzer;
+    GrainEngine      grainEngine;
+    FluxModulator    fluxModulator;
+    HarmonicCentroid harmonicCentroid;
+    BlurEffect       blurEffect;
+    FoldEffect       foldEffect;
+
+    // Audio file playback (for standalone testing)
+    juce::AudioFormatManager formatManager;
+    std::unique_ptr<juce::AudioFormatReaderSource> fileSource;
+    juce::AudioTransportSource transportSource;
+    bool fileLoaded = false;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (GranularTextureProcessor)
 };

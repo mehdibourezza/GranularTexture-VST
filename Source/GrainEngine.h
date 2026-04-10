@@ -27,11 +27,13 @@ public:
     // where one module sends a voltage to control another module's behavior.
     struct CVState
     {
-        float density  = 0.0f;   // 0-1: how harmonically rich the input is
-        float flux     = 0.0f;   // 0-1: how fast the input is changing
-        float rms      = 0.0f;   // 0-1: how loud the input is
-        float presence = 0.5f;   // 0-1: user's Presence knob (texture aggressiveness)
-        float tension  = 0.5f;   // 0-1: user's Tension knob (burst vs smooth)
+        float density     = 0.0f;   // 0-1: how harmonically rich the input is
+        float flux        = 0.0f;   // 0-1: how fast the input is changing
+        float rms         = 0.0f;   // 0-1: how loud the input is
+        float presence    = 0.5f;   // 0-1: user's Presence knob (texture aggressiveness)
+        float tension     = 0.5f;   // 0-1: user's Tension knob (burst vs smooth)
+        float fluxMod     = 0.0f;   // 0-1: slow energy arc from FluxModulator
+        float pitchOffset = 0.0f;   // semitones: brightness-based pitch shift from HarmonicCentroid
     };
 
     GrainEngine();

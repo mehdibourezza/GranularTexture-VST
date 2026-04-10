@@ -61,6 +61,8 @@ void SignalAnalyzer::prepare (double sampleRate)
 //==============================================================================
 void SignalAnalyzer::process (const juce::AudioBuffer<float>& buffer)
 {
+    newFrameReady = false;
+
     const int numSamples = buffer.getNumSamples();
     const int numChannels = buffer.getNumChannels();
 
@@ -87,6 +89,7 @@ void SignalAnalyzer::process (const juce::AudioBuffer<float>& buffer)
         {
             analyzeFrame();
             accumCount = 0;
+            newFrameReady = true;
         }
     }
 }

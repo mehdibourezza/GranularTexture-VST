@@ -42,6 +42,15 @@ public:
     float getFlux()    const { return smoothedFlux; }
     float getRms()     const { return smoothedRms; }
 
+    // Returns true if a new FFT frame was analyzed during the last process() call.
+    // Used by the processor to know when to feed the centroid tracker.
+    bool hasNewFrame() const { return newFrameReady; }
+
+    // Access the current magnitude spectrum (for HarmonicCentroid).
+    // Only valid when hasNewFrame() is true.
+    const float* getMagnitudes() const { return currMagnitudes.data(); }
+    int getNumBins() const { return numBins; }
+
 private:
     // Run the frequency analysis on the accumulated 1024 samples
     void analyzeFrame();
@@ -84,6 +93,9 @@ private:
     // by comparing "what the spectrum looks like now" vs "what it looked like before"
     std::array<float, numBins> prevMagnitudes {};
     std::array<float, numBins> currMagnitudes {};
+
+    // Flag: set to true when analyzeFrame() runs, reset at start of process()
+    bool newFrameReady = false;
 
     // Raw analysis values (before smoothing)
     float rawDensity = 0.0f;
